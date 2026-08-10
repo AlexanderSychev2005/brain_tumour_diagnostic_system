@@ -1,0 +1,31 @@
+# Environments
+.env
+.venv/
+env/
+venv/
+__pycache__/
+
+# Dependencies
+node_modules/
+.npm/
+
+# Build and Dist
+dist/
+build/
+*.egg-info/
+
+# Models and Large Data
+models/*.onnx
+models/*.data
+*.pt
+*.pth
+*.ckpt
+dataset/
+datasets/
+data/
+
+# IDEs and OS
+.vscode/
+.idea/
+.DS_Store
+*.swp

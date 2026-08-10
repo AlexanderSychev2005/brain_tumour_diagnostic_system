@@ -1,0 +1,38 @@
+experiment_name: "advanced_pipeline_v1"
+
+dataset:
+  data_dir: "dataset"
+  image_size: [224, 224]
+  train_dir: "train"
+  val_dir: "val"
+  test_dir: "test"
+  
+  num_workers: 4
+  pin_memory: true
+  prefetch_factor: 2
+  persistent_workers: true
+
+training:
+  epochs: 30
+  batch_size: 64
+  lr: 0.001
+  patience: 5
+
+trainer:
+  precision: "16-mixed"
+  accelerator: "auto"
+  devices: "auto"
+  matmul_precision: "medium"
+
+augmentations:
+  affine_p: 0.5
+  affine_scale: [0.95, 1.05]
+  affine_translate: [-0.05, 0.05]
+  affine_rotate: [-15, 15]
+  elastic_transform_p: 0.3
+  brightness_contrast_p: 0.2
+  hsv_p: 0.2
+  coarse_dropout_p: 0.3
+  coarse_dropout_holes: [1, 8]
+  coarse_dropout_height: [1, 16]
+  coarse_dropout_width: [1, 16]
