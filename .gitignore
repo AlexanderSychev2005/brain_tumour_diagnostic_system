@@ -23,6 +23,7 @@ models/*.data
 dataset/
 datasets/
 data/
+runs/
 
 # IDEs and OS
 .vscode/
