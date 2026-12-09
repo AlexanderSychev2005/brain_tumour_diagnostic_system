@@ -335,7 +335,10 @@ function App() {
                               onClick={() => setMeshLayers(prev => ({ ...prev, [id]: !prev[id] }))}>{label}</button>
                   ))}
                   <button className={`btn toggle-btn ${meshUncertainty ? 'active' : ''}`}
-                          onClick={() => setMeshUncertainty(prev => !prev)}>Uncertainty on surface</button>
+                          onClick={() => setMeshUncertainty(prev => !prev)}
+                          title="Colour = how fuzzy the boundary is: dark where the models agree on a sharp edge, bright where a wide band is uncertain">
+                    Boundary uncertainty
+                  </button>
                 </div>
               )}
 

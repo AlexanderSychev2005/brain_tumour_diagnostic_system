@@ -304,11 +304,14 @@ def predict_3d(files: list[UploadFile] = File(...), tta: int = 1):
     center = (nz.min(0) + nz.max(0)) / 2 if len(nz) else np.zeros(3)
 
     wt = masks[1]
+    # On a surface the entropy is high by construction (the surface is where p crosses 0.5). The minimum over a
+    # 5-voxel neighbourhood is high only where the whole band around the boundary is uncertain, i.e. a fuzzy boundary.
+    fuzz = ndimage.minimum_filter(unc, size=5)
     meshes = {
         "brain": make_mesh(brain, center, sigma=2.0, step=2),
-        "wt": make_mesh(wt, center, unc),
-        "tc": make_mesh(masks[0], center, unc),
-        "et": make_mesh(masks[2], center, unc),
+        "wt": make_mesh(wt, center, fuzz),
+        "tc": make_mesh(masks[0], center, fuzz),
+        "et": make_mesh(masks[2], center, fuzz),
     }
     return {
         **render_slices(bg, masks, unc),
