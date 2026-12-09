@@ -11,6 +11,7 @@ import numpy as np
 import yaml
 import torch
 from PIL import Image
+from scipy import ndimage
 from scipy.ndimage import gaussian_filter
 from skimage.measure import marching_cubes
 
@@ -26,6 +27,21 @@ ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.append(ROOT_DIR)
 
 from src.training_3d.dataset import get_transforms
+
+def add_nvidia_dlls():
+    """pip's onnxruntime-gpu needs the DLLs of the nvidia-* wheels (cuDNN compiles kernels with nvrtc/nvjitlink) on the Windows DLL path."""
+    import importlib.util
+    spec = importlib.util.find_spec("nvidia")
+    if spec and hasattr(os, "add_dll_directory"):
+        for root in spec.submodule_search_locations:
+            for b in glob(os.path.join(root, "*", "bin")):
+                os.add_dll_directory(b)
+                os.environ["PATH"] = b + os.pathsep + os.environ["PATH"]
+    if hasattr(ort, "preload_dlls"):
+        ort.preload_dlls()
+
+
+add_nvidia_dlls()
 
 app = FastAPI(title="St. Bonaventure Unified MRI Diagnostics")
 
@@ -276,8 +292,14 @@ def predict_3d(files: list[UploadFile] = File(...), tta: int = 1):
 
     masks = probs > 0.5                      # channels: TC, WT, ET
     unc = entropy_map(probs)
-    bg = normalize_image_3d(image_np[0])     # channel 0 is t1c
-    brain = np.abs(image_np).sum(0) > 0      # skull-stripped input: background is exactly 0
+    # The scans are skull-stripped, but the "background" is not clean: outside the head it is exactly 0 and
+    # inside the box there is noise that z-scoring turns into about -0.65. Tissue is > 0 in at least one sequence.
+    brain = ndimage.binary_fill_holes(image_np.max(0) > 0.02)
+    labels, n = ndimage.label(brain)
+    if n > 1:
+        brain = labels == (np.argmax(ndimage.sum(brain, labels, range(1, n + 1))) + 1)
+    t1c = image_np[0]
+    bg = normalize_image_3d(np.where(brain, t1c, t1c[brain].min() if brain.any() else 0))  # channel 0 is t1c, background black
     nz = np.argwhere(brain)
     center = (nz.min(0) + nz.max(0)) / 2 if len(nz) else np.zeros(3)
 
@@ -293,7 +315,7 @@ def predict_3d(files: list[UploadFile] = File(...), tta: int = 1):
         "z_dim": bg.shape[2],
         "tumor_detected": bool(wt.sum() >= MIN_TUMOR_VOXELS),
         "volumes_ml": {k: float(masks[i].sum()) / 1000 for i, k in enumerate(("tc", "wt", "et"))},  # 1 mm voxels
-        "mean_uncertainty": float(unc[wt].mean()) if wt.any() else None,
+        "mean_uncertainty": float(entropy_map(probs[1:2])[wt].mean()) if wt.any() else None,  # WT channel only: ET is absent in many tumours and would dominate
         "passes": tta * len(seg_sessions_3d),
         "meshes": meshes,
     }

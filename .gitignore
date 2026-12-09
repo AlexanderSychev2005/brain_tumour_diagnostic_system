@@ -17,6 +17,7 @@ build/
 # Models and Large Data
 models/*.onnx
 models/*.data
+models/fp32/
 *.pt
 *.pth
 *.ckpt
