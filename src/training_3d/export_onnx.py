@@ -1,37 +1,34 @@
+import argparse
 import os
 import yaml
 import torch
 from model import get_model
 from lightning_module import BraTSLightningModule
 
-def export_to_onnx():
-    config_path = "src/config.yaml"
+HERE = os.path.dirname(__file__)
+
+
+def export_to_onnx(ckpt_path, config_path, onnx_path):
     with open(config_path, 'r', encoding='utf-8') as f:
         config = yaml.safe_load(f)
 
-    # Use the best checkpoint we found
-    ckpt_path = "3D_Segmentation_checkpoints_new/brats-3d-epoch=84-val_mean_dice=0.6639.ckpt"
-    
     print(f"Loading checkpoint: {ckpt_path}")
-    base_model = get_model(config)
     lightning_module = BraTSLightningModule.load_from_checkpoint(
         checkpoint_path=ckpt_path,
-        model=base_model,
-        config=config
+        model=get_model(config),
+        config=config,
+        map_location="cpu",
     )
-    
     lightning_module.eval()
-    model = lightning_module.model
-    
+    model = lightning_module  # its forward returns only the logits, also for the VAE model
+
     print("Exporting to ONNX...")
-    # Create dummy input with the expected spatial size for sliding window
-    device = next(model.parameters()).device
-    dummy_input = torch.randn(1, 4, 96, 96, 96, device=device)
-    
-    onnx_path = "model.onnx"
+    size = tuple(config['data']['spatial_size'])
+    dummy_input = torch.randn(1, config['model']['in_channels'], *size)
+
     torch.onnx.export(
-        model, 
-        dummy_input, 
+        model,
+        dummy_input,
         onnx_path,
         export_params=True,
         opset_version=14,
@@ -45,5 +42,11 @@ def export_to_onnx():
     )
     print(f"Exported successfully to {onnx_path}")
 
+
 if __name__ == "__main__":
-    export_to_onnx()
+    parser = argparse.ArgumentParser(description="Export a 3D checkpoint to ONNX for the backend")
+    parser.add_argument("--ckpt_path", required=True)
+    parser.add_argument("--config_path", default=os.path.join(HERE, "config.yaml"))
+    parser.add_argument("--onnx_path", default=os.path.join(HERE, "..", "..", "models", "segmentation_3d_model.onnx"))
+    args = parser.parse_args()
+    export_to_onnx(args.ckpt_path, args.config_path, args.onnx_path)

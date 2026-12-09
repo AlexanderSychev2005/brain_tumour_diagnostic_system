@@ -41,6 +41,7 @@ def main():
         accelerator=config['training']['accelerator'],
         devices=config['training']['devices'],
         precision=config['training'].get('precision', '32-true'),
+        check_val_every_n_epoch=config['training'].get('val_every', 1),
         callbacks=[checkpoint_callback, lr_monitor],
         log_every_n_steps=5,
         # For fast testing on local machine, you can pass limit_train_batches=1 etc.

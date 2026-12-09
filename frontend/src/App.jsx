@@ -1,5 +1,9 @@
 import { useState, useRef, useEffect } from 'react';
 import './index.css';
+import MeshViewer from './MeshViewer';
+
+// The backend on the machine that serves this page; set VITE_API_URL to point elsewhere (e.g. from a headset).
+const API = import.meta.env.VITE_API_URL || `http://${window.location.hostname}:8000`;
 
 function App() {
   const [theme, setTheme] = useState(localStorage.getItem('theme') || 'light');
@@ -22,7 +26,11 @@ function App() {
   const [loading3d, setLoading3d] = useState(false);
   const [results3d, setResults3d] = useState(null);
   const [zSlice, setZSlice] = useState(75);
-  const [showMask3d, setShowMask3d] = useState(true);
+  const [layer3d, setLayer3d] = useState('mask'); // 'mask' | 'uncertainty' | 'raw'
+  const [view3d, setView3d] = useState('slices'); // 'slices' | 'model'
+  const [tta, setTta] = useState(1);
+  const [meshLayers, setMeshLayers] = useState({ brain: true, wt: true, tc: true, et: true });
+  const [meshUncertainty, setMeshUncertainty] = useState(false);
   const [zoomLevel, setZoomLevel] = useState(1);
   const fileInputRef3d = useRef(null);
 
@@ -67,7 +75,7 @@ function App() {
     const formData = new FormData();
     formData.append("file", file2d);
     try {
-      const response = await fetch("http://127.0.0.1:8000/predict/2d", {
+      const response = await fetch(`${API}/predict/2d`, {
         method: "POST", body: formData
       });
       if (!response.ok) throw new Error("API Error");
@@ -100,6 +108,8 @@ function App() {
     setFiles3d([]);
     setResults3d(null);
     setZSlice(75);
+    setView3d('slices');
+    setLayer3d('mask');
     if (fileInputRef3d.current) fileInputRef3d.current.value = "";
   };
 
@@ -110,24 +120,23 @@ function App() {
     const formData = new FormData();
     files3d.forEach(f => formData.append("files", f));
     try {
-      const response = await fetch("http://127.0.0.1:8000/predict/3d", {
+      const response = await fetch(`${API}/predict/3d?tta=${tta}`, {
         method: "POST", body: formData
       });
-      if (!response.ok) throw new Error("API Error");
+      if (!response.ok) throw new Error((await response.json().catch(() => ({}))).detail || "API Error");
       const data = await response.json();
       setResults3d(data);
       setZSlice(Math.floor(data.z_dim / 2));
     } catch (error) {
       console.error(error);
-      alert("Error analyzing files.");
+      alert(`Error analyzing files: ${error.message}`);
     } finally {
       setLoading3d(false);
     }
   };
 
-  const currentImage3d = results3d 
-    ? (showMask3d ? results3d.slices[zSlice] : results3d.raw_slices[zSlice]) 
-    : null;
+  const slicesByLayer = { mask: results3d?.slices, uncertainty: results3d?.unc_slices, raw: results3d?.raw_slices };
+  const currentImage3d = results3d ? slicesByLayer[layer3d][zSlice] : null;
 
   return (
     <>
@@ -297,17 +306,40 @@ function App() {
           <div className="viewport-section">
             <div className="viewport-header" style={{flexDirection: 'column', alignItems: 'stretch', gap: '1rem', marginBottom: '1rem'}}>
               <div style={{display: 'flex', justifyContent: 'space-between', width: '100%'}}>
-                  <h3>3D MRI VIEWER (AXIAL PLANE)</h3>
-                  <div className="mask-toggle-container">
-                    <span className="switch-label">TUMOR MASK</span>
-                    <label className="switch">
-                      <input type="checkbox" checked={showMask3d} onChange={() => setShowMask3d(!showMask3d)} />
-                      <span className="slider round"></span>
-                    </label>
-                  </div>
+                  <h3>{view3d === 'slices' ? '3D MRI VIEWER (AXIAL PLANE)' : '3D TUMOR MODEL'}</h3>
+                  {results3d && (
+                    <div style={{display: 'flex', gap: '0.5rem'}}>
+                      {[['slices', 'Slices'], ['model', '3D / VR']].map(([id, label]) => (
+                        <button key={id} className={`btn toggle-btn ${view3d === id ? 'active' : ''}`}
+                                onClick={() => setView3d(id)}>{label}</button>
+                      ))}
+                    </div>
+                  )}
               </div>
-              
-              {results3d && (
+
+              {results3d && view3d === 'slices' && (
+                <div style={{display: 'flex', gap: '0.5rem'}}>
+                  {[['mask', 'Tumor mask'], ['uncertainty', 'Uncertainty'], ['raw', 'MRI only']].map(([id, label]) => (
+                    <button key={id} className={`btn toggle-btn ${layer3d === id ? 'active' : ''}`}
+                            onClick={() => setLayer3d(id)}>{label}</button>
+                  ))}
+                </div>
+              )}
+
+              {results3d && view3d === 'model' && (
+                <div style={{display: 'flex', gap: '0.5rem', flexWrap: 'wrap'}}>
+                  {[['brain', 'Brain'], ['wt', 'Whole tumor'], ['tc', 'Tumor core'], ['et', 'Enhancing']]
+                    .filter(([id]) => results3d.meshes[id])
+                    .map(([id, label]) => (
+                      <button key={id} className={`btn toggle-btn ${meshLayers[id] ? 'active' : ''}`}
+                              onClick={() => setMeshLayers(prev => ({ ...prev, [id]: !prev[id] }))}>{label}</button>
+                  ))}
+                  <button className={`btn toggle-btn ${meshUncertainty ? 'active' : ''}`}
+                          onClick={() => setMeshUncertainty(prev => !prev)}>Uncertainty on surface</button>
+                </div>
+              )}
+
+              {results3d && view3d === 'slices' && (
                 <div className="slice-slider-container" style={{marginTop: 0}}>
                   <span>Slice Z: {zSlice} / {results3d.z_dim - 1}</span>
                   <input 
@@ -325,7 +357,7 @@ function App() {
             <div 
               className="viewport-frame" 
               onWheel={(e) => {
-                  if (!results3d) return;
+                  if (!results3d || view3d !== 'slices') return;
                   if (e.shiftKey) {
                     const zoomDelta = e.deltaY > 0 ? -0.1 : 0.1;
                     setZoomLevel(prev => Math.max(1, Math.min(prev + zoomDelta, 5)));
@@ -339,7 +371,7 @@ function App() {
               }}
             >
               <div style={{position: 'absolute', top: 10, left: 10, color: 'var(--text-muted)', fontSize: '0.8rem', zIndex: 10}}>
-                Hold Shift + Scroll to Zoom
+                {view3d === 'slices' ? 'Hold Shift + Scroll to Zoom' : 'Drag to rotate, scroll to zoom. VR button: needs a WebXR headset or emulator.'}
               </div>
               {files3d.length === 0 && !loading3d && (
                 <div className="viewport-empty">
@@ -353,7 +385,11 @@ function App() {
                 </div>
               )}
               
-              {currentImage3d && (
+              {results3d && view3d === 'model' && (
+                <MeshViewer meshes={results3d.meshes} visible={meshLayers} byUncertainty={meshUncertainty} />
+              )}
+
+              {currentImage3d && view3d === 'slices' && (
                 <div style={{width: '100%', height: '100%', overflow: 'hidden', display: 'flex', justifyContent: 'center', alignItems: 'center'}}>
                   <img 
                     id="image-preview" 
@@ -406,9 +442,21 @@ function App() {
                 )}
 
                 {!results3d && (
-                  <button 
-                    className="btn primary" 
-                    disabled={files3d.length === 0 || loading3d} 
+                  <label style={{display: 'block', fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '0.5rem'}}>
+                    Uncertainty estimate (mirrored passes)
+                    <select value={tta} onChange={(e) => setTta(Number(e.target.value))} disabled={loading3d}
+                            style={{width: '100%', marginTop: '0.25rem', padding: '0.4rem'}}>
+                      <option value={1}>Fast: 1 pass</option>
+                      <option value={4}>Standard: 4 passes</option>
+                      <option value={8}>Detailed: 8 passes (slowest)</option>
+                    </select>
+                  </label>
+                )}
+
+                {!results3d && (
+                  <button
+                    className="btn primary"
+                    disabled={files3d.length === 0 || loading3d}
                     onClick={handleAnalyze3d}
                   >
                     Run 3D Segmentation
@@ -435,9 +483,20 @@ function App() {
                 <div className="results-content">
                   <div className="primary-diagnosis" style={{marginBottom: '1rem'}}>
                     <h3>TISSUE CLASSIFICATION</h3>
-                    <div className="diagnosis-badge tumor">
-                      TUMOR DETECTED
+                    <div className={`diagnosis-badge ${results3d.tumor_detected ? 'tumor' : 'healthy'}`}>
+                      {results3d.tumor_detected ? 'TUMOR DETECTED' : 'NO TUMOR FOUND'}
                     </div>
+                  </div>
+
+                  <div style={{fontSize: '0.85rem', marginBottom: '1.5rem', lineHeight: 1.6}}>
+                    <h3 style={{fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '0.5rem'}}>PREDICTED VOLUME</h3>
+                    Whole tumor {results3d.volumes_ml.wt.toFixed(1)} mL · core {results3d.volumes_ml.tc.toFixed(1)} mL · enhancing {results3d.volumes_ml.et.toFixed(1)} mL
+                    {results3d.mean_uncertainty !== null && (
+                      <div style={{color: 'var(--text-muted)'}}>
+                        Mean uncertainty inside the tumor: {results3d.mean_uncertainty.toFixed(2)} (0 sure, 1 coin flip), {results3d.passes} pass{results3d.passes > 1 ? 'es' : ''}
+                      </div>
+                    )}
+                    <div style={{color: 'var(--text-muted)'}}>Research prototype, not a medical device.</div>
                   </div>
 
                   <div className="legend-section">
@@ -447,19 +506,25 @@ function App() {
                           <div style={{width: '20px', height: '20px', backgroundColor: 'red', borderRadius: '4px'}}></div>
                           <span style={{fontSize: '0.9rem', fontWeight: 600}}>Tumor Core (TC)</span>
                       </div>
-                      <p style={{fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '1rem', marginLeft: '30px'}}>Necrotic and non-enhancing tumor core.</p>
+                      <p style={{fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '1rem', marginLeft: '30px'}}>Enhancing, non-enhancing and cystic tumor (everything except edema).</p>
                       
                       <div style={{display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '8px'}}>
                           <div style={{width: '20px', height: '20px', backgroundColor: 'green', borderRadius: '4px'}}></div>
                           <span style={{fontSize: '0.9rem', fontWeight: 600}}>Whole Tumor (WT)</span>
                       </div>
-                      <p style={{fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '1rem', marginLeft: '30px'}}>Edematous swelling (peritumoral edema).</p>
+                      <p style={{fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '1rem', marginLeft: '30px'}}>Tumor core plus the surrounding peritumoral edema.</p>
                       
                       <div style={{display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '8px'}}>
                           <div style={{width: '20px', height: '20px', backgroundColor: '#0064ff', borderRadius: '4px'}}></div>
                           <span style={{fontSize: '0.9rem', fontWeight: 600}}>Enhancing Tumor (ET)</span>
                       </div>
-                      <p style={{fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '1rem', marginLeft: '30px'}}>Active, contrast-enhancing tumor regions.</p>
+                      <p style={{fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '1rem', marginLeft: '30px'}}>Active, contrast-enhancing tumor regions. The regions are nested: blue inside red inside green.</p>
+
+                      <h3 style={{fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '0.5rem'}}>UNCERTAINTY</h3>
+                      <div style={{height: '12px', borderRadius: '4px', background: 'linear-gradient(90deg, #000004, #781c6d, #ed6925, #fcffa4)'}}></div>
+                      <div style={{display: 'flex', justifyContent: 'space-between', fontSize: '0.7rem', color: 'var(--text-muted)'}}>
+                        <span>sure</span><span>unsure</span>
+                      </div>
                   </div>
                 </div>
               )}

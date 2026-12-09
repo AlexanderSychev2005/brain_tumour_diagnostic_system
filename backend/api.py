@@ -1,20 +1,24 @@
 import os
 import io
 import base64
+import itertools
 import shutil
 import tempfile
+from glob import glob
+
 import cv2
 import numpy as np
 import yaml
 import torch
 from PIL import Image
+from scipy.ndimage import gaussian_filter
+from skimage.measure import marching_cubes
 
-from fastapi import FastAPI, UploadFile, File
+from fastapi import FastAPI, UploadFile, File, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 import uvicorn
 import onnxruntime as ort
 from monai.inferers import sliding_window_inference
-from monai.transforms import AsDiscrete
 
 # Add the src folder to path so we can import 3d_training dataset module
 import sys
@@ -37,26 +41,38 @@ app.add_middleware(
 classes_2d = ["glioma", "meningioma", "notumor", "pituitary"]
 
 # Global Sessions
+MODEL_DIR = os.environ.get("MODEL_DIR", os.path.join(ROOT_DIR, "models"))
 cls_session_2d = None
 seg_session_2d = None
-seg_session_3d = None
+seg_sessions_3d = []   # every models/segmentation_3d*.onnx: several files form an ensemble
 CONFIG_3D = None
-POST_PRED_3D = AsDiscrete(threshold=0.5)
+
+MIN_TUMOR_VOXELS = 100   # 0.1 mL at 1 mm voxels; smaller predictions are treated as noise
+ALPHA = 0.5
+COLORS = {"wt": (0, 255, 0), "tc": (255, 0, 0), "et": (0, 100, 255)}
+# axes of (batch, channel, x, y, z) to flip: 1 pass, 4 passes (identity + one axis), 8 passes (all combinations)
+FLIPS = {
+    1: [()],
+    4: [()] + [(a,) for a in (2, 3, 4)],
+    8: [c for r in range(4) for c in itertools.combinations((2, 3, 4), r)],
+}
+
 
 @app.on_event("startup")
 def load_models():
-    global cls_session_2d, seg_session_2d, seg_session_3d, CONFIG_3D
+    global cls_session_2d, seg_session_2d, seg_sessions_3d, CONFIG_3D
     providers = ['CUDAExecutionProvider', 'CPUExecutionProvider']
-    
+
     # 2D Models
-    cls_session_2d = ort.InferenceSession(os.path.join(ROOT_DIR, "models", "classification_model.onnx"), providers=providers)
-    seg_session_2d = ort.InferenceSession(os.path.join(ROOT_DIR, "models", "segmentation_model.onnx"), providers=providers)
-    
-    # 3D Config and Model
+    cls_session_2d = ort.InferenceSession(os.path.join(MODEL_DIR, "classification_model.onnx"), providers=providers)
+    seg_session_2d = ort.InferenceSession(os.path.join(MODEL_DIR, "segmentation_model.onnx"), providers=providers)
+
+    # 3D Config and Model(s)
     config_path = os.path.join(ROOT_DIR, "src", "training_3d", "config.yaml")
     with open(config_path, 'r', encoding='utf-8') as f:
         CONFIG_3D = yaml.safe_load(f)
-    seg_session_3d = ort.InferenceSession(os.path.join(ROOT_DIR, "models", "segmentation_3d_model.onnx"), providers=providers)
+    paths_3d = sorted(glob(os.path.join(MODEL_DIR, "segmentation_3d*.onnx")))
+    seg_sessions_3d = [ort.InferenceSession(p, providers=providers) for p in paths_3d]
 
 # 2D Helpers
 def preprocess_image_2d(image_np: np.ndarray) -> np.ndarray:
@@ -83,6 +99,86 @@ def normalize_image_3d(img):
     if max_val > 0:
         img = img / max_val
     return (img * 255).astype(np.uint8)
+
+
+def make_infer(session):
+    name = session.get_inputs()[0].name
+    return lambda x: torch.from_numpy(session.run(None, {name: x.cpu().numpy()})[0]).to(x.device)
+
+
+def predict_probs(image, infers, roi_size, tta):
+    """Mean sigmoid probability (C, X, Y, Z) over models x mirrored copies of the input (Myronenko's TTA)."""
+    total, n = 0, 0
+    for infer in infers:
+        for axes in FLIPS[tta]:
+            x = torch.flip(image, axes) if axes else image
+            p = torch.sigmoid(sliding_window_inference(x, roi_size, 2, infer))
+            total = total + (torch.flip(p, axes) if axes else p)
+            n += 1
+    return (total / n)[0].numpy()
+
+
+def entropy_map(probs):
+    """Predictive entropy in bits of the averaged prediction, maximum over channels: 0 = sure, 1 = coin flip."""
+    p = np.clip(probs, 1e-6, 1 - 1e-6)
+    return (-(p * np.log2(p) + (1 - p) * np.log2(1 - p))).max(0)
+
+
+def orient(a):
+    """(..., x, y) -> (..., rows, cols) with anterior at the top. Works on 2D slices and on (C, x, y) stacks."""
+    return np.swapaxes(a, -1, -2)[..., ::-1, :]
+
+
+def _b64(a, dtype):
+    return base64.b64encode(np.ascontiguousarray(a, dtype=dtype).tobytes()).decode()
+
+
+def jpeg_b64(rgb):
+    buf = io.BytesIO()
+    Image.fromarray(rgb.astype(np.uint8)).save(buf, format="JPEG", quality=85)
+    return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
+
+
+def render_slices(bg, masks, unc):
+    """bg (X,Y,Z) uint8; masks (3,X,Y,Z) bool in the order TC, WT, ET; unc (X,Y,Z) in [0,1]."""
+    out = {"slices": [], "raw_slices": [], "unc_slices": []}
+    for z in range(bg.shape[2]):
+        raw = np.repeat(orient(bg[:, :, z])[..., None], 3, axis=-1).astype(np.float32)
+        m = orient(masks[:, :, :, z])
+        shown = raw.copy()
+        # nested regions (ET inside TC inside WT): paint the largest first so every region stays visible
+        for ch, color in ((1, COLORS["wt"]), (0, COLORS["tc"]), (2, COLORS["et"])):
+            shown[m[ch]] = shown[m[ch]] * (1 - ALPHA) + np.array(color) * ALPHA
+
+        u = orient(unc[:, :, z])
+        heat = cv2.cvtColor(cv2.applyColorMap((u * 255).astype(np.uint8), cv2.COLORMAP_INFERNO), cv2.COLOR_BGR2RGB)
+        a = (np.clip(u * 2, 0, 1) * 0.8)[..., None]  # near-zero uncertainty stays transparent
+        out["slices"].append(jpeg_b64(shown))
+        out["raw_slices"].append(jpeg_b64(raw))
+        out["unc_slices"].append(jpeg_b64(raw * (1 - a) + heat * a))
+    return out
+
+
+def make_mesh(mask, center, unc=None, sigma=1.0, step=1):
+    """Marching cubes on a smoothed mask (voxel = 1 mm). Vertices are centred and rotated to three.js axes:
+    x = -R (patient left), y = superior, z = anterior toward the viewer. `u` is the uncertainty at each vertex (0-255)."""
+    if mask.sum() < MIN_TUMOR_VOXELS:
+        return None
+    vol = np.pad(gaussian_filter(mask.astype(np.float32), sigma), 1)
+    try:
+        verts, faces, _, _ = marching_cubes(vol, level=0.5, step_size=step)
+    except ValueError:  # smoothing removed the whole mask
+        return None
+    verts -= 1
+    mesh = {"n_vertices": len(verts), "n_faces": len(faces), "u": None}
+    if unc is not None:
+        idx = np.clip(np.rint(verts).astype(int), 0, np.array(mask.shape) - 1)
+        mesh["u"] = _b64(unc[idx[:, 0], idx[:, 1], idx[:, 2]] * 255, np.uint8)
+    v = (verts - center)[:, [0, 2, 1]] * np.array([-1, 1, 1])  # (x, y, z) -> (-x, z, y), a proper rotation
+    mesh["vertices"] = _b64(v, "<f4")
+    mesh["faces"] = _b64(faces, "<u4")
+    return mesh
+
 
 @app.post("/predict/2d")
 async def predict_2d(file: UploadFile = File(...)) -> dict:
@@ -136,91 +232,71 @@ async def predict_2d(file: UploadFile = File(...)) -> dict:
 
 
 @app.post("/predict/3d")
-async def predict_3d(files: list[UploadFile] = File(...)):
+def predict_3d(files: list[UploadFile] = File(...), tta: int = 1):
+    """tta = number of mirrored passes per model (1, 4 or 8). More passes give a smoother uncertainty map."""
+    if tta not in FLIPS:
+        raise HTTPException(400, f"tta must be one of {sorted(FLIPS)}")
+    if not seg_sessions_3d:
+        raise HTTPException(503, f"No segmentation_3d*.onnx model in {MODEL_DIR}")
+
     temp_dir = tempfile.mkdtemp()
-    paths = {}
-    for f in files:
-        file_path = os.path.join(temp_dir, f.filename)
-        with open(file_path, "wb") as buffer:
-            shutil.copyfileobj(f.file, buffer)
-        fname = f.filename.lower()
-        if "t1c" in fname or "t1ce" in fname:
-            paths["t1c"] = file_path
-        elif "t1n" in fname or "t1" in fname and "t1c" not in fname:
-            paths["t1n"] = file_path
-        elif "t2w" in fname or "t2" in fname and "t2f" not in fname:
-            paths["t2w"] = file_path
-        elif "t2f" in fname or "flair" in fname:
-            paths["t2f"] = file_path
+    try:
+        paths = {}
+        saved = []
+        for f in files:
+            file_path = os.path.join(temp_dir, os.path.basename(f.filename))
+            with open(file_path, "wb") as buffer:
+                shutil.copyfileobj(f.file, buffer)
+            saved.append(file_path)
+            fname = f.filename.lower()
+            if "t1c" in fname or "t1ce" in fname:
+                paths["t1c"] = file_path
+            elif "t1n" in fname or "t1" in fname and "t1c" not in fname:
+                paths["t1n"] = file_path
+            elif "t2w" in fname or "t2" in fname and "t2f" not in fname:
+                paths["t2w"] = file_path
+            elif "t2f" in fname or "flair" in fname:
+                paths["t2f"] = file_path
 
-    if len(paths) < 4:
-        keys = ["t1c", "t1n", "t2w", "t2f"]
-        for i, f in enumerate(files):
-            if i < 4:
-                file_path = os.path.join(temp_dir, f.filename)
-                paths[keys[i]] = file_path
-    paths["label"] = paths["t1c"]
+        if len(paths) < 4:  # names not recognised: assume the upload order t1c, t1n, t2w, t2f
+            if len(saved) != 4:
+                raise HTTPException(400, "Upload exactly 4 NIfTI files: t1c, t1n, t2w, t2f")
+            paths = dict(zip(["t1c", "t1n", "t2w", "t2f"], saved))
+        paths["label"] = paths["t1c"]  # the transform pipeline expects a label key; it is not used for inference
 
-    transforms = get_transforms(spatial_size=tuple(CONFIG_3D['data']['spatial_size']), is_train=False)
-    data = transforms(paths)
-    
-    image_tensor = data["image"].unsqueeze(0)
-    
-    def onnx_inferer(x):
-        x_np = x.cpu().numpy()
-        ort_inputs = {seg_session_3d.get_inputs()[0].name: x_np}
-        ort_outs = seg_session_3d.run(None, ort_inputs)
-        return torch.from_numpy(ort_outs[0]).to(x.device)
-
-    with torch.no_grad():
         roi_size = tuple(CONFIG_3D['data']['spatial_size'])
-        sw_batch_size = 4
-        outputs = sliding_window_inference(image_tensor, roi_size, sw_batch_size, onnx_inferer)
-        outputs = [POST_PRED_3D(i) for i in outputs][0]
+        data = get_transforms(spatial_size=roi_size, is_train=False)(paths)
+        image = data["image"].unsqueeze(0)
 
-    image_np = image_tensor[0].numpy()
-    mask_np = outputs.numpy()
-    
-    bg_mri = image_np[0]
-    bg_mri = normalize_image_3d(bg_mri)
-    
-    Z_dim = bg_mri.shape[2]
-    slices_b64 = []
-    raw_slices_b64 = []
-    
-    for z in range(Z_dim):
-        bg_slice = bg_mri[:, :, z]
-        mask_slice = mask_np[:, :, :, z]
-        
-        bg_slice = np.transpose(bg_slice)
-        mask_slice = np.transpose(mask_slice, axes=(0, 2, 1))
-        bg_slice = np.flipud(bg_slice)
-        mask_slice = np.flipud(mask_slice)
-        
-        rgb_img = np.stack([bg_slice, bg_slice, bg_slice], axis=-1)
-        
-        tc_mask = mask_slice[0]
-        wt_mask = mask_slice[1]
-        et_mask = mask_slice[2]
-        
-        alpha = 0.5
-        rgb_img[tc_mask == 1] = rgb_img[tc_mask == 1] * (1-alpha) + np.array([255, 0, 0]) * alpha
-        rgb_img[wt_mask == 1] = rgb_img[wt_mask == 1] * (1-alpha) + np.array([0, 255, 0]) * alpha
-        rgb_img[et_mask == 1] = rgb_img[et_mask == 1] * (1-alpha) + np.array([0, 100, 255]) * alpha
-        
-        pil_img = Image.fromarray(rgb_img.astype(np.uint8))
-        buffered = io.BytesIO()
-        pil_img.save(buffered, format="JPEG")
-        slices_b64.append("data:image/jpeg;base64," + base64.b64encode(buffered.getvalue()).decode("utf-8"))
-        
-        raw_rgb = np.stack([bg_slice, bg_slice, bg_slice], axis=-1)
-        raw_pil = Image.fromarray(raw_rgb.astype(np.uint8))
-        raw_buf = io.BytesIO()
-        raw_pil.save(raw_buf, format="JPEG")
-        raw_slices_b64.append("data:image/jpeg;base64," + base64.b64encode(raw_buf.getvalue()).decode("utf-8"))
+        with torch.no_grad():
+            probs = predict_probs(image, [make_infer(s) for s in seg_sessions_3d], roi_size, tta)
+        image_np = image[0].numpy()
+    finally:
+        shutil.rmtree(temp_dir, ignore_errors=True)
 
-    shutil.rmtree(temp_dir)
-    return {"slices": slices_b64, "raw_slices": raw_slices_b64, "z_dim": Z_dim}
+    masks = probs > 0.5                      # channels: TC, WT, ET
+    unc = entropy_map(probs)
+    bg = normalize_image_3d(image_np[0])     # channel 0 is t1c
+    brain = np.abs(image_np).sum(0) > 0      # skull-stripped input: background is exactly 0
+    nz = np.argwhere(brain)
+    center = (nz.min(0) + nz.max(0)) / 2 if len(nz) else np.zeros(3)
+
+    wt = masks[1]
+    meshes = {
+        "brain": make_mesh(brain, center, sigma=2.0, step=2),
+        "wt": make_mesh(wt, center, unc),
+        "tc": make_mesh(masks[0], center, unc),
+        "et": make_mesh(masks[2], center, unc),
+    }
+    return {
+        **render_slices(bg, masks, unc),
+        "z_dim": bg.shape[2],
+        "tumor_detected": bool(wt.sum() >= MIN_TUMOR_VOXELS),
+        "volumes_ml": {k: float(masks[i].sum()) / 1000 for i, k in enumerate(("tc", "wt", "et"))},  # 1 mm voxels
+        "mean_uncertainty": float(unc[wt].mean()) if wt.any() else None,
+        "passes": tta * len(seg_sessions_3d),
+        "meshes": meshes,
+    }
 
 if __name__ == "__main__":
     uvicorn.run(app, host="0.0.0.0", port=8000)

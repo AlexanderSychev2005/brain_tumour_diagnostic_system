@@ -11,34 +11,48 @@ class BraTSLightningModule(pl.LightningModule):
         self.model = model
         self.config = config
         
-        # We use DiceLoss with sigmoid for multi-label classification.
-        # BraTS outputs are highly imbalanced, so Dice Loss is essential.
-        self.loss_function = DiceLoss(smooth_nr=0, smooth_dr=1e-5, squared_pred=True, to_onehot_y=False, sigmoid=True)
-        
+        # Squared-denominator Dice (as in the paper) plus BCE. The old Dice had smooth_nr=0, so a channel with an
+        # empty target (ET is often absent in pediatric tumours) got no gradient and false ET was never penalised.
+        self.dice_loss = DiceLoss(smooth_nr=1e-5, smooth_dr=1e-5, squared_pred=True, to_onehot_y=False, sigmoid=True)
+        self.bce_loss = torch.nn.BCEWithLogitsLoss()
+        self.use_vae = config['model'].get('use_vae', False)
+        self.vae_weight = config['model'].get('vae_weight', 0.1)  # 0.1 in the paper
+
         # Metric
-        self.dice_metric = DiceMetric(include_background=True, reduction="mean", get_not_nans=False)
+        # mean_batch keeps one Dice per channel (TC, WT, ET)
+        self.dice_metric = DiceMetric(include_background=True, reduction="mean_batch", get_not_nans=False)
         
         # Post processing
         self.post_pred = AsDiscrete(threshold=0.5)
 
+    def loss_function(self, outputs, labels):
+        return self.dice_loss(outputs, labels) + self.bce_loss(outputs, labels)
+
     def forward(self, x):
-        return self.model(x)
+        out = self.model(x)
+        # SegResNetVAE returns (logits, vae_loss) and the loss is None in eval mode
+        return out[0] if isinstance(out, tuple) else out
 
     def configure_optimizers(self):
+        # Adam with L2 1e-5 and polynomial decay (1 - epoch / epochs) ** 0.9, as in the paper
         optimizer = torch.optim.Adam(
-            self.model.parameters(), 
-            lr=self.config['training']['learning_rate'], 
+            self.model.parameters(),
+            lr=self.config['training']['learning_rate'],
             weight_decay=self.config['training']['weight_decay']
         )
-        # Cosine Annealing is popular for BraTS
-        scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=self.config['training']['max_epochs'])
+        scheduler = torch.optim.lr_scheduler.PolynomialLR(
+            optimizer, total_iters=self.config['training']['max_epochs'], power=0.9)
         return {"optimizer": optimizer, "lr_scheduler": scheduler}
 
     def training_step(self, batch, batch_idx):
         images, labels = batch["image"], batch["label"]
-        outputs = self.forward(images)
-        loss = self.loss_function(outputs, labels)
-        
+        if self.use_vae:
+            outputs, vae_loss = self.model(images)
+            loss = self.loss_function(outputs, labels) + self.vae_weight * vae_loss
+            self.log("train_vae_loss", vae_loss, on_step=False, on_epoch=True)
+        else:
+            loss = self.loss_function(self.forward(images), labels)
+
         self.log("train_loss", loss, on_step=True, on_epoch=True, prog_bar=True)
         return loss
 
@@ -62,10 +76,15 @@ class BraTSLightningModule(pl.LightningModule):
         self.log("val_loss", loss, on_step=False, on_epoch=True, prog_bar=True)
         return loss
 
-    def on_validation_epoch_end(self):
-        metric = self.dice_metric.aggregate().item()
+    def _log_dice(self, prefix):
+        dice = self.dice_metric.aggregate()
         self.dice_metric.reset()
-        self.log("val_mean_dice", metric, prog_bar=True)
+        for name, value in zip(("tc", "wt", "et"), dice):
+            self.log(f"{prefix}_dice_{name}", value)
+        self.log(f"{prefix}_mean_dice", dice.mean(), prog_bar=True)
+
+    def on_validation_epoch_end(self):
+        self._log_dice("val")
 
     def test_step(self, batch, batch_idx):
         images, labels = batch["image"], batch["label"]
@@ -83,6 +102,4 @@ class BraTSLightningModule(pl.LightningModule):
         return loss
 
     def on_test_epoch_end(self):
-        metric = self.dice_metric.aggregate().item()
-        self.dice_metric.reset()
-        self.log("test_mean_dice", metric, prog_bar=True)
+        self._log_dice("test")

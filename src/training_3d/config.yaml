@@ -1,25 +1,30 @@
+# Recipe of Myronenko, "3D MRI brain tumor segmentation using autoencoder regularization" (arXiv 1810.11654),
+# adapted to BraTS-PEDs v1. Deviations from the paper are marked below.
 data:
-  train_dir: "BraTS-PEDs-v1/train"
-  val_dir: "BraTS-PEDs-v1/val"
-  test_dir: "BraTS-PEDs-v1/test"
-  cache_rate: 0.0             # 0.0 для Colab (экономит оперативную память)
-  batch_size: 2               # Можно поставить 2 для 16GB VRAM
-  num_workers: 0              # 0 или 2 (если падает с Killed, ставить строго 0)
-  spatial_size: [96, 96, 96]  # Оптимальный 3D кроп
+  root: "data/BraTS-PED/train"   # downloaded by prepare_data.py (Hugging Face mirror, 257 subjects with masks)
+  split_file: "data/split.json"  # written by prepare_data.py, patient-level, fixed seed
+  cache_rate: 1.0                # ~40 GB of RAM for 207 subjects; set 0.0 on a small machine
+  batch_size: 2                  # paper: 1; here 2 subjects x 2 tumour-centred crops each
+  num_workers: 8
+  spatial_size: [160, 192, 128]  # paper's crop
 
 model:
+  init_filters: 32               # paper
+  use_vae: true                  # autoencoder branch, set false for the plain SegResNet (ablation)
+  vae_weight: 0.1                # paper
   in_channels: 4
-  out_channels: 3
-  channels: [16, 32, 64, 128, 256]
+  out_channels: 3                # TC, WT, ET
+  channels: [16, 32, 64, 128, 256]   # only used by the commented-out UNet
   strides: [2, 2, 2, 2]
   num_res_units: 2
 
 training:
-  checkpoint_dir: "/content/drive/MyDrive/3D_Segmentation/checkpoints"
-  log_dir: "/content/drive/MyDrive/3D_Segmentation/logs"
-  max_epochs: 100             # В Colab можно поставить больше эпох
+  checkpoint_dir: "runs/brats3d/checkpoints"
+  log_dir: "runs/brats3d/logs"
+  max_epochs: 100                # paper: 300 on 285 cases; measure the epoch time first
+  val_every: 2                   # validation runs sliding-window inference on whole volumes
   learning_rate: 0.0001
-  weight_decay: 0.00001
-  accelerator: "gpu"          # Строго GPU
+  weight_decay: 0.00001          # Adam L2, as in the paper
+  accelerator: "gpu"
   devices: 1
-  precision: "16-mixed"       # Включаем float16 (Mixed Precision)
+  precision: "16-mixed"
