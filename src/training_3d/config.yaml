@@ -5,7 +5,8 @@ data:
   split_file: "data/split.json"  # written by prepare_data.py, patient-level, fixed seed
   cache_rate: 1.0                # ~40 GB of RAM for 207 subjects; set 0.0 on a small machine
   batch_size: 2                  # paper: 1; here 2 subjects x 2 tumour-centred crops each
-  num_workers: 8
+  num_workers: 4                 # each batch is ~440 MB in shared memory and the container has 16 GB of /dev/shm; 4 workers x 2 prefetched batches is plenty for ~1.4 it/s
+  cache_workers: 16
   spatial_size: [160, 192, 128]  # paper's crop
 
 model:
@@ -21,10 +22,10 @@ model:
 training:
   checkpoint_dir: "runs/brats3d/checkpoints"
   log_dir: "runs/brats3d/logs"
-  max_epochs: 100                # paper: 300 on 285 cases; measure the epoch time first
+  max_epochs: 150                # paper: 300 on 285 cases. MI300X: ~90 s per epoch (103 steps x 0.73 s), so ~4 h with validation every 2 epochs
   val_every: 2                   # validation runs sliding-window inference on whole volumes
   learning_rate: 0.0001
   weight_decay: 0.00001          # Adam L2, as in the paper
   accelerator: "gpu"
   devices: 1
-  precision: "16-mixed"
+  precision: "bf16-mixed"   # MI300X: bf16 is as fast as fp16 (measured 0.73 s per 4 crops) and needs no loss scaling

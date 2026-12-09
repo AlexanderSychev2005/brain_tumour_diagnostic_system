@@ -1,14 +1,18 @@
+import argparse
 import os
 import yaml
 import pytorch_lightning as pl
+import torch
 from pytorch_lightning.callbacks import ModelCheckpoint, LearningRateMonitor
 from dataset import BraTSDataModule
 from model import get_model
 from lightning_module import BraTSLightningModule
 
 def main():
-    # Load config
-    config_path = os.path.join(os.path.dirname(__file__), 'config.yaml')
+    parser = argparse.ArgumentParser(description="Train the 3D BraTS-PEDs model")
+    parser.add_argument("--config", default=os.path.join(os.path.dirname(__file__), 'config.yaml'))
+    config_path = parser.parse_args().config
+    torch.set_float32_matmul_precision('high')  # fp32 matmuls (VAE head, losses) use tensor cores
     with open(config_path, 'r', encoding='utf-8') as f:
         config = yaml.safe_load(f)
 
