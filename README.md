@@ -66,4 +66,6 @@ python src/training_3d/export_onnx.py --ckpt_path runs/brats3d/checkpoints/<best
 python backend/test_api.py                  # synthetic check of the 3D endpoint, meshes and slice orientation
 ```
 
+The backend uses the GPU when `onnxruntime-gpu` (with `nvidia-cudnn-cu12` etc.) is installed, otherwise the CPU. On an RTX 2050 (4 GB) one 160x192x128 window takes 0.64 s in fp16 against 1.8 s in fp32 and 9 s on the CPU; the fp16 file is made with `onnxconverter_common.float16.convert_float_to_float16(model, keep_io_types=True)` (probabilities differ by less than 0.001). Keep only the model you want to use in `models/`: every `segmentation_3d*.onnx` there joins the ensemble.
+
 On an AMD machine keep the preinstalled ROCm torch and `pip install monai nibabel pytorch-lightning huggingface_hub pyyaml onnx onnxscript` instead of `uv sync`.
