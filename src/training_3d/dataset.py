@@ -124,6 +124,7 @@ class BraTSDataModule(pl.LightningDataModule):
         self.num_workers = config['data']['num_workers']
         self.spatial_size = tuple(config['data']['spatial_size'])
         self.cache_rate = config['data'].get('cache_rate', 1.0)
+        self.cache_workers = config['data'].get('cache_workers', self.num_workers)
         
     def setup(self, stage=None):
         with open(self.split_file, encoding='utf-8') as f:
@@ -140,28 +141,34 @@ class BraTSDataModule(pl.LightningDataModule):
             
             self.train_ds = CacheDataset(
                 data=self.train_dicts, transform=train_transforms,
-                cache_rate=self.cache_rate, num_workers=self.num_workers
+                cache_rate=self.cache_rate, num_workers=self.cache_workers
             )
             self.val_ds = CacheDataset(
                 data=self.val_dicts, transform=val_transforms,
-                cache_rate=self.cache_rate, num_workers=self.num_workers
+                cache_rate=self.cache_rate, num_workers=self.cache_workers
             )
             
         if stage == "test" or stage is None:
             test_transforms = get_transforms(self.spatial_size, is_train=False)
             self.test_ds = CacheDataset(
                 data=self.test_dicts, transform=test_transforms,
-                cache_rate=self.cache_rate, num_workers=self.num_workers
+                cache_rate=self.cache_rate, num_workers=self.cache_workers
             )
         
+    def _loader(self, dataset, train):
+        kwargs = {}
+        if self.num_workers > 0:
+            # Python 3.14 defaults to forkserver, which cannot hand the cached tensors to the workers ("too many fds")
+            kwargs = dict(multiprocessing_context="fork", persistent_workers=True, prefetch_factor=2)
+        # whole validation volumes differ in size after CropForeground, so they go one at a time
+        return DataLoader(dataset, batch_size=self.batch_size if train else 1, shuffle=train, drop_last=train,
+                          num_workers=self.num_workers, pin_memory=True, **kwargs)
+
     def train_dataloader(self):
-        return DataLoader(self.train_ds, batch_size=self.batch_size, shuffle=True, 
-                          num_workers=self.num_workers, drop_last=True)
-        
+        return self._loader(self.train_ds, train=True)
+
     def val_dataloader(self):
-        return DataLoader(self.val_ds, batch_size=self.batch_size, shuffle=False, 
-                          num_workers=self.num_workers)
+        return self._loader(self.val_ds, train=False)
 
     def test_dataloader(self):
-        return DataLoader(self.test_ds, batch_size=self.batch_size, shuffle=False, 
-                          num_workers=self.num_workers)
+        return self._loader(self.test_ds, train=False)
