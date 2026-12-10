@@ -45,7 +45,7 @@ Recipe: SegResNet with 32 filters and the VAE branch, Adam with polynomial decay
 python src/training_3d/prepare_data.py      # checks the labels of data/BraTS-PED/train and writes the patient-level split
 python src/training_3d/train.py             # resumes from runs/brats3d/checkpoints/last.ckpt if it exists
 python src/training_3d/test.py --ckpt_path runs/brats3d/checkpoints/<best>.ckpt   # Dice on the test split
-python src/training_3d/export_onnx.py --ckpt_path runs/brats3d/checkpoints/<best>.ckpt   # writes models/segmentation_3d_model.onnx
+python src/training_3d/export_onnx.py --ckpt_path runs/brats3d/checkpoints/<best>.ckpt   # writes models/segmentation_3d_model.onnx, fp16 by default, add --precision 32 for fp32
 ```
 
 Result of the best checkpoint (epoch 141) on the 25 test patients: voxel Dice 0.80 (TC 0.86, WT 0.89, ET 0.65).
