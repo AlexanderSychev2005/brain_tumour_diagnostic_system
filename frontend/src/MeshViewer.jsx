@@ -10,8 +10,8 @@ const LAYERS = {
   tc: { color: 0xef4444, opacity: 0.6, order: 2 },
   et: { color: 0x3b82f6, opacity: 0.95, order: 3 },
 };
-const VR_SCALE = 0.0025; // 1 mm -> 2.5 mm in the headset, a brain of about 40 cm
-const VR_POSITION = [0, 1.3, -0.7];
+const VR_SCALE = 0.003; // 1 mm -> 3 mm in the headset: a head of about 55 cm, 0.9 m away it fills roughly a third of the view
+const VR_POSITION = [0, 1.5, -0.9]; // a little below the eyes of a standing person (1.6 m)
 
 const decode = (b64, Type) => {
   const bin = atob(b64);

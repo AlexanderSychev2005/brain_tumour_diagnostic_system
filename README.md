@@ -51,6 +51,26 @@ A comprehensive, end-to-end deep learning diagnostic system for neuroimaging. Th
    WebXR needs a secure context: `localhost` works, a headset on the network needs HTTPS or port forwarding
    (for a Quest, `adb reverse` of ports 5173 and 8000, not tested here). Without a headset use a WebXR emulator extension.
 
+## Screenshots
+
+Case BraTS-PED-00008-000 from the test split, uploaded through the form (4 passes).
+
+| Slices with mask | Uncertainty on slices |
+|---|---|
+| ![mask](docs/screenshots/1-slices-mask.jpg) | ![uncertainty](docs/screenshots/2-slices-uncertainty.jpg) |
+
+| 3D model | Boundary uncertainty on the surface |
+|---|---|
+| ![3d](docs/screenshots/3-model-3d.jpg) | ![3d uncertainty](docs/screenshots/4-model-3d-boundary-uncertainty.jpg) |
+
+![rotation](docs/screenshots/rotation.gif)
+
+VR, seen through an emulated Meta Quest 3 (Immersive Web Emulation Runtime): the model hangs 0.9 m in front of the viewer and the emulated headset can walk around it.
+
+| Front | Side |
+|---|---|
+| ![vr front](docs/screenshots/6-vr-headset-front.jpg) | ![vr side](docs/screenshots/7-vr-headset-side.jpg) |
+
 ## 🔬 Training the 3D model
 
 The recipe follows Myronenko (BraTS 2018, [arXiv 1810.11654](https://arxiv.org/abs/1810.11654)): SegResNet with 32 filters, the VAE regularization branch, Adam with polynomial decay, intensity scale/shift and flip augmentation, a 160x192x128 patch. See `src/training_3d/config.yaml` for the deviations (two crops per volume, Dice plus BCE loss).
