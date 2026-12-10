@@ -55,31 +55,17 @@ A comprehensive, end-to-end deep learning diagnostic system for neuroimaging. Th
 
 Case BraTS-PED-00008-000 from the test split, uploaded through the form (4 passes).
 
-| Slices with mask | Uncertainty on slices |
-|---|---|
-| ![mask](docs/screenshots/light-1-slices-mask.jpg) | ![uncertainty](docs/screenshots/light-2-slices-uncertainty.jpg) |
-
-| 3D model | Boundary uncertainty on the surface |
-|---|---|
-| ![3d](docs/screenshots/light-3-model-3d.jpg) | ![3d uncertainty](docs/screenshots/light-4-model-3d-boundary-uncertainty.jpg) |
-
-Dark theme:
-
-| Slices with mask | Uncertainty on slices |
-|---|---|
-| ![mask](docs/screenshots/dark-1-slices-mask.jpg) | ![uncertainty](docs/screenshots/dark-2-slices-uncertainty.jpg) |
-
-| 3D model | Boundary uncertainty on the surface |
-|---|---|
-| ![3d](docs/screenshots/dark-3-model-3d.jpg) | ![3d uncertainty](docs/screenshots/dark-4-model-3d-boundary-uncertainty.jpg) |
-
 ![rotation](docs/screenshots/rotation.gif)
 
-VR, seen through an emulated Meta Quest 3 (Immersive Web Emulation Runtime): the model hangs 0.9 m in front of the viewer and the emulated headset can walk around it.
-
-| Front | Side |
+| Uncertainty on slices | Dark theme |
 |---|---|
-| ![vr front](docs/screenshots/6-vr-headset-front.jpg) | ![vr side](docs/screenshots/7-vr-headset-side.jpg) |
+| ![uncertainty](docs/screenshots/light-2-slices-uncertainty.jpg) | ![dark](docs/screenshots/dark-2-slices-uncertainty.jpg) |
+
+| 3D: boundary uncertainty on the surface | VR (emulated Meta Quest 3) |
+|---|---|
+| ![3d uncertainty](docs/screenshots/light-4-model-3d-boundary-uncertainty.jpg) | ![vr](docs/screenshots/6-vr-headset-front.jpg) |
+
+VR was checked only in the Immersive Web Emulation Runtime, not on a real headset: the model hangs 0.9 m in front of the viewer and the emulated headset can walk around it.
 
 ## 🔬 Training the 3D model
 
