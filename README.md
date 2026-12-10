@@ -57,11 +57,21 @@ Case BraTS-PED-00008-000 from the test split, uploaded through the form (4 passe
 
 | Slices with mask | Uncertainty on slices |
 |---|---|
-| ![mask](docs/screenshots/1-slices-mask.jpg) | ![uncertainty](docs/screenshots/2-slices-uncertainty.jpg) |
+| ![mask](docs/screenshots/light-1-slices-mask.jpg) | ![uncertainty](docs/screenshots/light-2-slices-uncertainty.jpg) |
 
 | 3D model | Boundary uncertainty on the surface |
 |---|---|
-| ![3d](docs/screenshots/3-model-3d.jpg) | ![3d uncertainty](docs/screenshots/4-model-3d-boundary-uncertainty.jpg) |
+| ![3d](docs/screenshots/light-3-model-3d.jpg) | ![3d uncertainty](docs/screenshots/light-4-model-3d-boundary-uncertainty.jpg) |
+
+Dark theme:
+
+| Slices with mask | Uncertainty on slices |
+|---|---|
+| ![mask](docs/screenshots/dark-1-slices-mask.jpg) | ![uncertainty](docs/screenshots/dark-2-slices-uncertainty.jpg) |
+
+| 3D model | Boundary uncertainty on the surface |
+|---|---|
+| ![3d](docs/screenshots/dark-3-model-3d.jpg) | ![3d uncertainty](docs/screenshots/dark-4-model-3d-boundary-uncertainty.jpg) |
 
 ![rotation](docs/screenshots/rotation.gif)
 
