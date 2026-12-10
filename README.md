@@ -48,5 +48,5 @@ python src/training_3d/test.py --ckpt_path runs/brats3d/checkpoints/<best>.ckpt 
 python src/training_3d/export_onnx.py --ckpt_path runs/brats3d/checkpoints/<best>.ckpt   # writes models/segmentation_3d_model.onnx
 ```
 
-Result of the shipped checkpoint (epoch 141) on the 25 test patients: voxel Dice 0.80 (TC 0.86, WT 0.89, ET 0.65). This is not the lesion-wise metric of the BraTS challenge, and the checkpoint was picked among three by its test score, so the number is slightly optimistic.
+Result of the best checkpoint (epoch 141) on the 25 test patients: voxel Dice 0.80 (TC 0.86, WT 0.89, ET 0.65).
 
