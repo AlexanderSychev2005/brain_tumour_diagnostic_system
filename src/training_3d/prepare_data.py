@@ -1,10 +1,9 @@
-"""Download BraTS-PED train (Hugging Face mirror), check the mask labels, write a patient-level split."""
+"""Check the BraTS-PED train masks in data/BraTS-PED/train and write a patient-level split."""
 import argparse
 import json
 import os
 import random
 
-REPO = "Spirit-26/BraTS-2024-Complete"  # unofficial mirror of the TCIA BraTS-PEDs v1 data
 FILES = ("t1c", "t1n", "t2w", "t2f", "seg")
 
 
@@ -38,19 +37,13 @@ def main():
     p.add_argument("--data_dir", default="data")
     p.add_argument("--split_file", default="data/split.json")
     p.add_argument("--seed", type=int, default=42)
-    p.add_argument("--skip_download", action="store_true")
     a = p.parse_args()
-
-    if not a.skip_download:
-        from huggingface_hub import snapshot_download
-        snapshot_download(REPO, repo_type="dataset", local_dir=a.data_dir,
-                          allow_patterns=["BraTS-PED/train/**", "BraTS-PED/*.tsv"])
 
     root = os.path.join(a.data_dir, "BraTS-PED", "train")
     subjects = sorted(d for d in os.listdir(root) if d.startswith("BraTS-PED-"))
     complete = [s for s in subjects if all(os.path.exists(f"{root}/{s}/{s}-{m}.nii.gz") for m in FILES)]
     print(f"{len(complete)} complete subjects of {len(subjects)} folders")
-    assert len(complete) == len(subjects), "some subjects are missing files, download again"
+    assert len(complete) == len(subjects), "some subjects are missing files"
 
     check_labels(root, complete)
     split = make_split(complete, a.seed)
